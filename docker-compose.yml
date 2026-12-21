@@ -1,0 +1,8 @@
+# Local demo for elite-agent-lab. This is a library/CLI, not a server:
+# no ports are published and the container exits when the demo finishes.
+services:
+  demo:
+    build: .
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"

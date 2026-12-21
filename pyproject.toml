@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "elite-agent-lab"
+version = "0.1.0"
+description = "Original stdlib-only agent patterns: multi-agent orchestration, RAG evaluation, episodic memory and guardrails."
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["elite_agent_lab"]

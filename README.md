@@ -1,0 +1,102 @@
+# Elite Agent Lab
+
+Three original, standard-library-only Python systems built around the
+patterns used by strong AI-agent frameworks — planner/executor/critic
+orchestration, retrieval evaluation, episodic memory, and guardrails.
+No code was copied from any framework, and there are **no dependencies
+and no model/API calls**: planners and tools are plain callables, so
+every run is deterministic and unit-testable. Python 3.10+.
+
+## The three systems
+
+### 1. Multi-agent orchestrator — `elite_agent_lab/orchestrator.py`
+- **Planner → Executor → Critic** loop: a planner turns a goal into
+  typed `Step`s, the executor runs them through an allow-listed
+  `ToolRegistry` (argument-type validation, unknown/extra args rejected),
+  and a `Critic` checks each output (non-empty, required terms present)
+  with bounded retries.
+- **Safety rails**: hard tool-call budget (`BudgetExceeded`), identical-call
+  loop detection via SHA-256 fingerprints (`LoopDetected`), tool
+  allow-list (`ToolNotAllowed`).
+- **Trace**: every plan/tool/critic event is timestamped for debugging.
+- Ships with a deterministic keyword planner and demo tools
+  (`add`, `upper`, `word_count`, `echo`); swap in your own planner/tools
+  (including LLM-backed ones) behind the same interfaces.
+
+### 2. RAG retrieval + evaluation — `elite_agent_lab/rag_eval.py`
+- Overlapping word-window **chunking**, TF-IDF inverted index, cosine
+  search with deterministic tie-breaking.
+- **Evaluation harness**: recall@k, precision@k, MRR and nDCG@k against
+  labelled relevant documents (rankings de-duplicated by document so
+  multiple chunks can't inflate scores).
+- **Faithfulness proxy**: fraction of answer content tokens supported by
+  retrieved context — a cheap groundedness signal, not a proof.
+
+### 3. Episodic memory + guardrails — `elite_agent_lab/memory_guardrails.py`
+- **Memory** ranked by relevance × importance × recency decay
+  (configurable half-life), strengthened on recall, near-duplicates
+  consolidated instead of duplicated, weakest item evicted at capacity,
+  explicit `forget_before` for retention policies. Time is injected, so
+  decay behaviour is fully testable.
+- **Guardrails**: PII redaction (email / phone-like / card-like numbers),
+  prompt-injection phrasing blocks, blocked terms, input-size cap,
+  per-role tool permissions, and sliding-window rate limiting.
+  Decisions are `allow` / `redact` / `block` with human-readable reasons.
+
+## Quick start
+
+```bash
+cd elite-agent-lab
+python3 examples/demo.py            # all three systems end to end
+python3 -m unittest discover -s tests -v
+python3 benchmarks/run_benchmarks.py
+```
+
+```python
+from elite_agent_lab import Orchestrator, default_registry
+
+result = Orchestrator(default_registry()).run("calculate total 10 20 12 and count words")
+print(result.outputs)   # {'calculate': 42, 'count': 8}
+print(result.ok, result.tool_calls)
+```
+
+## Verified results (this machine, Python 3.12)
+
+- **22 unit tests, all passing** (`python3 -m unittest discover -s tests`):
+  orchestration, budgets, loop detection, critic retries, chunking,
+  ranking, all four eval metrics, faithfulness, memory decay/eviction/
+  consolidation, PII redaction, injection blocking, role permissions,
+  rate limiting.
+- Benchmarks (`benchmarks/run_benchmarks.py`, synthetic data — rerun for
+  your machine; absolute numbers vary):
+
+  | Benchmark | Result |
+  |---|---|
+  | Index 500 documents | 500 chunks in ~0.012 s |
+  | RAG search (k=5, 500 chunks) | ~2,200 searches/s |
+  | Orchestrator run (2 steps) | ~32,000 runs/s |
+  | Memory recall (500 items) | ~2,960 recalls/s |
+  | Guardrail text check | ~110,000 checks/s |
+  | Synthetic RAG eval (20 cases, k=5) | recall@5 1.0, MRR 1.0, nDCG@5 1.0 |
+
+## Honest limits
+
+- The planner is a deterministic keyword router, not an LLM; the value is
+  the orchestration contract (budgets, critic, traces, allow-lists) that
+  an LLM planner can plug into.
+- TF-IDF is lexical, not semantic embeddings; faithfulness is a token-
+  support proxy, not entailment checking.
+- Guardrails are heuristic defence-in-depth, not a security guarantee —
+  pair them with real auth, sandboxing, and provider-side controls.
+
+## Layout
+
+```
+elite_agent_lab/
+  orchestrator.py        planner/executor/critic, tool registry, budgets
+  rag_eval.py            chunking, TF-IDF index, metrics, faithfulness
+  memory_guardrails.py   episodic memory, PII/injection/tool policy
+tests/                   22 unittest cases across the three systems
+benchmarks/              deterministic synthetic benchmarks (JSON output)
+examples/demo.py         end-to-end demo of all three systems
+```

@@ -1,5 +1,6 @@
 """Elite Agent Lab: original, stdlib-only agent pattern implementations."""
 
+from .free_tier import AllProvidersFailed, FallbackChain, RateLimited, StepCache, offline_plan
 from .memory_guardrails import EpisodicMemory, GuardDecision, Guardrails
 from .orchestrator import (
     BudgetExceeded,
@@ -25,7 +26,12 @@ from .rag_eval import (
 )
 
 __all__ = [
+    "AllProvidersFailed",
     "BudgetExceeded",
+    "FallbackChain",
+    "RateLimited",
+    "StepCache",
+    "offline_plan",
     "Chunk",
     "Critic",
     "Document",

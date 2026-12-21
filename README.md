@@ -62,7 +62,7 @@ print(result.ok, result.tool_calls)
 
 ## Verified results (this machine, Python 3.12)
 
-- **22 unit tests, all passing** (`python3 -m unittest discover -s tests`):
+- **28 unit tests, all passing** (`python3 -m unittest discover -s tests`):
   orchestration, budgets, loop detection, critic retries, chunking,
   ranking, all four eval metrics, faithfulness, memory decay/eviction/
   consolidation, PII redaction, injection blocking, role permissions,
@@ -96,7 +96,13 @@ elite_agent_lab/
   orchestrator.py        planner/executor/critic, tool registry, budgets
   rag_eval.py            chunking, TF-IDF index, metrics, faithfulness
   memory_guardrails.py   episodic memory, PII/injection/tool policy
-tests/                   22 unittest cases across the three systems
+tests/                   28 unittest cases across the three systems
 benchmarks/              deterministic synthetic benchmarks (JSON output)
 examples/demo.py         end-to-end demo of all three systems
 ```
+
+## Zero-cost mode
+
+Step-result cache, ordered provider fallback with an attempt trace,
+and a deterministic offline planner — see
+[docs/FREE_TIER.md](docs/FREE_TIER.md).

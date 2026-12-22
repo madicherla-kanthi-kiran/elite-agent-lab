@@ -179,3 +179,229 @@ def faithfulness(answer: str, contexts: list[str]) -> float:
     for context in contexts:
         context_tokens.update(tokenize(context))
     return len(answer_tokens & context_tokens) / len(answer_tokens)
+
+
+# ------------------------------------------------------- deeper evaluation
+@dataclass(frozen=True)
+class CaseResult:
+    """Per-case breakdown so a weak aggregate can be debugged, not guessed at."""
+
+    query: str
+    ranked_doc_ids: tuple[str, ...]
+    relevant_doc_ids: frozenset[str]
+    hits: int
+    recall_at_k: float
+    precision_at_k: float
+    reciprocal_rank: float
+    ndcg_at_k: float
+    missed_doc_ids: tuple[str, ...]  # relevant docs absent from top-k
+    first_relevant_rank: int | None  # 1-based; None = no hit in top-k
+
+
+def _ranked_doc_ids(index: TfidfIndex, query: str, k: int) -> list[str]:
+    ranked: list[str] = []
+    for chunk, _score in index.search(query, k=max(k * 4, k)):
+        if chunk.doc_id not in ranked:
+            ranked.append(chunk.doc_id)
+        if len(ranked) >= k:
+            break
+    return ranked
+
+
+def evaluate_detailed(
+    index: TfidfIndex, cases: list[EvalCase], *, k: int = 5
+) -> tuple[EvalReport, list[CaseResult]]:
+    """Like :func:`evaluate`, plus a per-case failure breakdown."""
+    if not cases:
+        raise ValueError("at least one evaluation case is required")
+    if k < 1:
+        raise ValueError("k must be >= 1")
+    results: list[CaseResult] = []
+    for case in cases:
+        if not case.relevant_doc_ids:
+            raise ValueError(f"case {case.query!r} has no relevant documents")
+        ranked = _ranked_doc_ids(index, case.query, k)
+        hits_list = [1 if d in case.relevant_doc_ids else 0 for d in ranked]
+        hits = sum(hits_list)
+        first_rank = next((r for r, h in enumerate(hits_list, 1) if h), None)
+        dcg = sum(h / math.log2(r + 1) for r, h in enumerate(hits_list, 1))
+        ideal = sum(1.0 / math.log2(r + 1) for r in range(1, min(len(case.relevant_doc_ids), k) + 1))
+        results.append(
+            CaseResult(
+                query=case.query,
+                ranked_doc_ids=tuple(ranked),
+                relevant_doc_ids=case.relevant_doc_ids,
+                hits=hits,
+                recall_at_k=hits / len(case.relevant_doc_ids),
+                precision_at_k=hits / k,
+                reciprocal_rank=1.0 / first_rank if first_rank else 0.0,
+                ndcg_at_k=dcg / ideal if ideal else 0.0,
+                missed_doc_ids=tuple(sorted(case.relevant_doc_ids - set(ranked))),
+                first_relevant_rank=first_rank,
+            )
+        )
+    n = len(results)
+    report = EvalReport(
+        n,
+        k,
+        sum(r.recall_at_k for r in results) / n,
+        sum(r.precision_at_k for r in results) / n,
+        sum(r.reciprocal_rank for r in results) / n,
+        sum(r.ndcg_at_k for r in results) / n,
+    )
+    return report, results
+
+
+@dataclass(frozen=True)
+class GradedEvalCase:
+    """Case with graded relevance: doc_id -> grade (0 = irrelevant, higher = better)."""
+
+    query: str
+    grades: tuple[tuple[str, int], ...]
+
+    def grade_map(self) -> dict[str, int]:
+        return dict(self.grades)
+
+
+@dataclass
+class GradedEvalReport:
+    cases: int
+    k: int
+    map_at_k: float  # mean average precision (binary relevance = grade > 0)
+    hit_rate_at_k: float  # fraction of cases with >= 1 relevant doc in top-k
+    graded_ndcg_at_k: float  # nDCG with gain 2**grade - 1
+    mean_first_relevant_rank: float | None  # over cases that had a hit
+
+    def as_dict(self) -> dict[str, float | int | None]:
+        return {
+            "cases": self.cases,
+            "k": self.k,
+            "map_at_k": round(self.map_at_k, 4),
+            "hit_rate_at_k": round(self.hit_rate_at_k, 4),
+            "graded_ndcg_at_k": round(self.graded_ndcg_at_k, 4),
+            "mean_first_relevant_rank": (
+                round(self.mean_first_relevant_rank, 4)
+                if self.mean_first_relevant_rank is not None
+                else None
+            ),
+        }
+
+
+def evaluate_graded(index: TfidfIndex, cases: list[GradedEvalCase], *, k: int = 5) -> GradedEvalReport:
+    if not cases:
+        raise ValueError("at least one evaluation case is required")
+    if k < 1:
+        raise ValueError("k must be >= 1")
+    ap_sum = hit_sum = ndcg_sum = 0.0
+    first_ranks: list[int] = []
+    for case in cases:
+        grades = case.grade_map()
+        if any(g < 0 for g in grades.values()):
+            raise ValueError(f"case {case.query!r} has a negative grade")
+        total_relevant = sum(1 for g in grades.values() if g > 0)
+        if total_relevant == 0:
+            raise ValueError(f"case {case.query!r} has no relevant documents")
+        ranked = _ranked_doc_ids(index, case.query, k)
+        hits_so_far = 0
+        precision_sum = 0.0
+        dcg = 0.0
+        for rank, doc_id in enumerate(ranked, 1):
+            grade = grades.get(doc_id, 0)
+            if grade > 0:
+                hits_so_far += 1
+                precision_sum += hits_so_far / rank
+                if hits_so_far == 1:
+                    first_ranks.append(rank)
+            dcg += (2**grade - 1) / math.log2(rank + 1)
+        ap_sum += precision_sum / total_relevant
+        hit_sum += 1.0 if hits_so_far else 0.0
+        ideal_grades = sorted((g for g in grades.values() if g > 0), reverse=True)[:k]
+        ideal = sum((2**g - 1) / math.log2(r + 1) for r, g in enumerate(ideal_grades, 1))
+        ndcg_sum += dcg / ideal if ideal else 0.0
+    n = len(cases)
+    return GradedEvalReport(
+        n,
+        k,
+        ap_sum / n,
+        hit_sum / n,
+        ndcg_sum / n,
+        sum(first_ranks) / len(first_ranks) if first_ranks else None,
+    )
+
+
+@dataclass(frozen=True)
+class FaithfulnessReport:
+    score: float
+    supported_tokens: tuple[str, ...]
+    unsupported_tokens: tuple[str, ...]  # answer tokens with no context support
+    sentence_scores: tuple[float, ...]  # per-sentence token support, in order
+
+
+def faithfulness_detailed(answer: str, contexts: list[str]) -> FaithfulnessReport:
+    """Token-support faithfulness with the unsupported words named.
+
+    Naming the unsupported tokens turns a score into a fix list: those
+    are exactly the claims a reviewer should check first.
+    """
+    answer_tokens = set(tokenize(answer))
+    context_tokens: set[str] = set()
+    for context in contexts:
+        context_tokens.update(tokenize(context))
+    supported = tuple(sorted(answer_tokens & context_tokens))
+    unsupported = tuple(sorted(answer_tokens - context_tokens))
+    sentences = [s for s in re.split(r"[.!?]+", answer) if s.strip()]
+    sentence_scores = tuple(faithfulness(s, contexts) for s in sentences)
+    score = len(supported) / len(answer_tokens) if answer_tokens else 1.0
+    return FaithfulnessReport(score, supported, unsupported, sentence_scores)
+
+
+def context_precision_at_k(ranked_doc_ids: list[str], relevant_doc_ids: frozenset[str], *, k: int = 5) -> float:
+    """Rank-weighted precision of the retrieved context (RAGAS-style, lexical).
+
+    Relevant docs ranked earlier count more; 1.0 means every relevant doc
+    in the top-k sits above every irrelevant one.
+    """
+    if k < 1:
+        raise ValueError("k must be >= 1")
+    top = ranked_doc_ids[:k]
+    hits = 0
+    weighted = 0.0
+    for rank, doc_id in enumerate(top, 1):
+        if doc_id in relevant_doc_ids:
+            hits += 1
+            weighted += hits / rank
+    return weighted / hits if hits else 0.0
+
+
+@dataclass(frozen=True)
+class GateResult:
+    passed: bool
+    failures: tuple[str, ...]  # human-readable threshold breaches
+    deltas: tuple[tuple[str, float], ...]  # metric -> current - baseline
+
+
+def regression_gate(
+    current: EvalReport,
+    baseline: EvalReport,
+    *,
+    max_drop: float = 0.02,
+    floors: dict[str, float] | None = None,
+) -> GateResult:
+    """CI gate: fail if any metric drops more than ``max_drop`` vs baseline
+    or falls below an absolute floor. Prevents silent retrieval regressions
+    when chunking/indexing changes land."""
+    if max_drop < 0:
+        raise ValueError("max_drop must be >= 0")
+    metrics = ("recall_at_k", "precision_at_k", "mrr", "ndcg_at_k")
+    failures: list[str] = []
+    deltas: list[tuple[str, float]] = []
+    for name in metrics:
+        cur = getattr(current, name)
+        base = getattr(baseline, name)
+        deltas.append((name, round(cur - base, 4)))
+        if base - cur > max_drop:
+            failures.append(f"{name} dropped {base - cur:.4f} ({base:.4f} -> {cur:.4f}), allowed {max_drop}")
+        floor = (floors or {}).get(name)
+        if floor is not None and cur < floor:
+            failures.append(f"{name} {cur:.4f} below floor {floor}")
+    return GateResult(passed=not failures, failures=tuple(failures), deltas=tuple(deltas))

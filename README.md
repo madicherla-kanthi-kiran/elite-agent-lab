@@ -31,6 +31,12 @@ every run is deterministic and unit-testable. Python 3.10+.
   multiple chunks can't inflate scores).
 - **Faithfulness proxy**: fraction of answer content tokens supported by
   retrieved context — a cheap groundedness signal, not a proof.
+- **Deep evals**: per-case failure breakdown (`evaluate_detailed` names
+  missed docs and first-relevant rank), graded relevance with MAP /
+  hit-rate / graded nDCG (`evaluate_graded`), rank-weighted context
+  precision, named unsupported tokens (`faithfulness_detailed`), and a
+  CI regression gate vs a stored baseline (`regression_gate`).
+  See [docs/EVALS_GUARDRAILS.md](docs/EVALS_GUARDRAILS.md).
 
 ### 3. Episodic memory + guardrails — `elite_agent_lab/memory_guardrails.py`
 - **Memory** ranked by relevance × importance × recency decay
@@ -38,9 +44,14 @@ every run is deterministic and unit-testable. Python 3.10+.
   consolidated instead of duplicated, weakest item evicted at capacity,
   explicit `forget_before` for retention policies. Time is injected, so
   decay behaviour is fully testable.
-- **Guardrails**: PII redaction (email / phone-like / card-like numbers),
-  prompt-injection phrasing blocks, blocked terms, input-size cap,
-  per-role tool permissions, and sliding-window rate limiting.
+- **Guardrails**: PII redaction (email / phone-like / Luhn-valid cards),
+  secret redaction (API keys, GitHub/AWS tokens, Bearer tokens,
+  `password=` assignments, URL credentials, private-key headers) on both
+  input and output, prompt-injection blocks that survive zero-width /
+  Unicode hiding, optional URL host allow-list, blocked terms,
+  input-size cap, per-role tool permissions, sliding-window rate
+  limiting, audit stats, and a labelled policy-evaluation harness
+  (`evaluate_guardrails`: per-action precision/recall).
   Decisions are `allow` / `redact` / `block` with human-readable reasons.
 
 ## Quick start
@@ -48,6 +59,7 @@ every run is deterministic and unit-testable. Python 3.10+.
 ```bash
 cd elite-agent-lab
 python3 examples/demo.py            # all three systems end to end
+python3 examples/evals_guardrails_demo.py  # deep evals + guardrails
 python3 -m unittest discover -s tests -v
 python3 benchmarks/run_benchmarks.py
 ```
@@ -62,11 +74,13 @@ print(result.ok, result.tool_calls)
 
 ## Verified results (this machine, Python 3.12)
 
-- **28 unit tests, all passing** (`python3 -m unittest discover -s tests`):
+- **46 unit tests, all passing** (`python3 -m unittest discover -s tests`):
   orchestration, budgets, loop detection, critic retries, chunking,
-  ranking, all four eval metrics, faithfulness, memory decay/eviction/
-  consolidation, PII redaction, injection blocking, role permissions,
-  rate limiting.
+  ranking, all four eval metrics, per-case/graded evals, context
+  precision, regression gate, faithfulness, memory decay/eviction/
+  consolidation, PII + secret redaction, Luhn cards, injection blocking
+  (incl. zero-width hiding), URL allow-list, audit stats, policy
+  evaluation, role permissions, rate limiting.
 - Benchmarks (`benchmarks/run_benchmarks.py`, synthetic data — rerun for
   your machine; absolute numbers vary):
 
@@ -96,7 +110,7 @@ elite_agent_lab/
   orchestrator.py        planner/executor/critic, tool registry, budgets
   rag_eval.py            chunking, TF-IDF index, metrics, faithfulness
   memory_guardrails.py   episodic memory, PII/injection/tool policy
-tests/                   28 unittest cases across the three systems
+tests/                   46 unittest cases across the three systems
 benchmarks/              deterministic synthetic benchmarks (JSON output)
 examples/demo.py         end-to-end demo of all three systems
 ```
@@ -106,3 +120,4 @@ examples/demo.py         end-to-end demo of all three systems
 Step-result cache, ordered provider fallback with an attempt trace,
 and a deterministic offline planner — see
 [docs/FREE_TIER.md](docs/FREE_TIER.md).
+

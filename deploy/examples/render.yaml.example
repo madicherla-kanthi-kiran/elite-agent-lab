@@ -1,0 +1,7 @@
+# Render static-site example (free). Static sites do not spin down.
+services:
+  - type: web
+    name: elite-agent-lab
+    runtime: static
+    buildCommand: 'echo static site, no build step'
+    staticPublishPath: site

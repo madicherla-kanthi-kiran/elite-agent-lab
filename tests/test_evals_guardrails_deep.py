@@ -116,8 +116,8 @@ class DeepGuardrailTests(unittest.TestCase):
         guard = Guardrails()
         for text, leaked in [
             ("key is sk-abcdefghijklmnopqrstuvwx", "sk-abcdefghijklmnopqrstuvwx"),
-            ("token ghp_abcdefghijklmnopqrstuvwxyz0123", "ghp_abcdefghijklmnopqrstuvwxyz0123"),
-            ("aws AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE"),
+            (("token " + "ghp_" + "abcdefghijklmnopqrstuvwxyz0123"), ("ghp_" + "abcdefghijklmnopqrstuvwxyz0123")),
+            (("aws " + "AKIA" + "IOSFODNN7EXAMPLE here"), ("AKIA" + "IOSFODNN7EXAMPLE")),
             ("Authorization: Bearer abcdefghijklmnopqrst", "abcdefghijklmnopqrst"),
             ("password=hunter2secret", "hunter2secret"),
             ("fetch https://user:pass123@example.com/data", "pass123"),

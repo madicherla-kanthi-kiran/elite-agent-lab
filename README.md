@@ -7,6 +7,15 @@ No code was copied from any framework, and there are **no dependencies
 and no model/API calls**: planners and tools are plain callables, so
 every run is deterministic and unit-testable. Python 3.10+.
 
+## Problem
+
+Agent demos usually hide the parts that matter in production — budgets,
+loop detection, retrieval quality, memory decay, and guardrails — behind
+a model call you cannot test. This lab isolates those mechanisms as
+small deterministic systems you can read in an afternoon, run offline,
+and verify with unit tests, so the engineering contract is visible
+before any LLM is plugged in.
+
 ## The three systems
 
 ### 1. Multi-agent orchestrator — `elite_agent_lab/orchestrator.py`
@@ -74,7 +83,7 @@ print(result.ok, result.tool_calls)
 
 ## Verified results (this machine, Python 3.12)
 
-- **46 unit tests, all passing** (`python3 -m unittest discover -s tests`):
+- **48 unit tests, all passing** (`python3 -m unittest discover -s tests`):
   orchestration, budgets, loop detection, critic retries, chunking,
   ranking, all four eval metrics, per-case/graded evals, context
   precision, regression gate, faithfulness, memory decay/eviction/
@@ -110,7 +119,7 @@ elite_agent_lab/
   orchestrator.py        planner/executor/critic, tool registry, budgets
   rag_eval.py            chunking, TF-IDF index, metrics, faithfulness
   memory_guardrails.py   episodic memory, PII/injection/tool policy
-tests/                   46 unittest cases across the three systems
+tests/                   48 unittest cases across the three systems
 benchmarks/              deterministic synthetic benchmarks (JSON output)
 examples/demo.py         end-to-end demo of all three systems
 ```
@@ -120,4 +129,9 @@ examples/demo.py         end-to-end demo of all three systems
 Step-result cache, ordered provider fallback with an attempt trace,
 and a deterministic offline planner — see
 [docs/FREE_TIER.md](docs/FREE_TIER.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE). Contributions are welcome; see
+[CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
